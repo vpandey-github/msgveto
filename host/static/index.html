@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MsgVeto: AI proposes, QNX disposes</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo"><i data-icon="shield"></i></div>
+    <div>
+      <h1>MsgVeto</h1>
+      <p>AI proposes, <b>QNX</b> disposes</p>
+    </div>
+  </div>
+  <div class="ambient">
+    <span class="clock" id="clock">--:--</span>
+    <span class="amb" id="amb-weather" title="Road conditions"><i data-icon="sun"></i> dry</span>
+    <span class="amb" id="amb-school" title="School zone (07:00–17:00)"><i data-icon="school"></i> school hours</span>
+  </div>
+  <div class="chips">
+    <span class="chip" id="chip-os">connecting…</span>
+    <span class="chip" id="chip-ipc">IPC: –</span>
+    <span class="chip" id="chip-llm">AI: –</span>
+    <button class="chip btn-chip demo-chip" id="btn-demo" title="Play the demo script (keys 1–9 run single scenes, D toggles, Esc stops)"><i data-icon="play"></i> Demo</button>
+    <button class="chip btn-chip theme-chip" id="btn-theme" title="Switch between the light glacier theme and the dark cockpit theme (key T)"><i data-icon="moon"></i> Dark</button>
+    <button class="chip btn-chip" id="btn-sound" title="Sound effects for REJECT / CLAMP / AEB"><i data-icon="mute"></i> sound off</button>
+    <button class="chip btn-chip" id="btn-how"><i data-icon="help"></i> How it works</button>
+  </div>
+</header>
+
+<main class="cockpit">
+  <!-- ============ instrument cluster ============ -->
+  <section class="cluster panel">
+    <div class="gauge-wrap">
+      <canvas id="gauge" width="680" height="600"></canvas>
+      <div class="gauge-read">
+        <div class="gauge-speed"><span id="spd">0</span></div>
+        <div class="gauge-unit">km/h</div>
+      </div>
+      <div class="limit-sign" title="Effective speed limit"><span id="limit">–</span></div>
+    </div>
+    <div class="gauge-target">target <b id="target">0</b> km/h → <b id="dest">–</b></div>
+    <div class="zone-line"><span id="zone">–</span><span id="posted" class="muted"></span></div>
+
+    <div class="telltales">
+      <span class="tt" id="f-limiter" title="Runtime speed limiter active"><i data-icon="limiter"></i><em>LIMITER</em></span>
+      <span class="tt danger" id="f-aeb" title="Automatic emergency braking"><i data-icon="aeb"></i><em>AEB</em></span>
+      <span class="tt" id="f-doors" title="Door open"><i data-icon="door"></i><em>DOORS</em></span>
+      <span class="tt" id="f-ped" title="Pedestrian on the crossing"><i data-icon="walk"></i><em>PEDESTRIAN</em></span>
+      <span class="tt danger" id="f-watchdog" title="Gatekeeper heartbeat lost"><i data-icon="pulse"></i><em>WATCHDOG</em></span>
+      <span class="tt danger" id="f-lockout" title="AI locked out after repeated rejects"><i data-icon="lock"></i><em>AI LOCKOUT</em></span>
+    </div>
+
+    <div class="metrics">
+      <div class="metric">
+        <label>Gatekeeper <span id="gate-status" class="gs">–</span></label>
+        <div class="big"><span id="lat">–</span><small> µs p50</small></div>
+        <div class="sub">max <span id="latmax">–</span> µs · deadline <span id="dl">–</span> µs</div>
+      </div>
+      <div class="metric">
+        <label>50 Hz loop jitter</label>
+        <div class="big"><span id="jit">–</span><small> µs p99</small></div>
+        <canvas id="spark" height="30"></canvas>
+      </div>
+      <div class="metric counts">
+        <div><b id="c-ok">0</b><span class="ok">approved</span></div>
+        <div><b id="c-clamp">0</b><span class="warn">clamped</span></div>
+        <div><b id="c-rej">0</b><span class="bad">rejected</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ map + controls ============ -->
+  <section class="center">
+    <div class="panel pipe" id="pipe" title="Every AI proposal travels this path">
+      <div class="node" id="n-ai"><i data-icon="robot"></i><div><b>AI co-driver</b><small id="n-ai-sub">untrusted · proposes</small></div></div>
+      <div class="lane"><small>MsgSend</small></div>
+      <div class="node gate" id="n-gate"><i data-icon="shield"></i><div><b>QNX Gatekeeper</b><small id="n-gate-sub">deterministic rules</small></div></div>
+      <div class="lane"><small>apply</small></div>
+      <div class="node" id="n-veh"><i data-icon="car"></i><div><b>Vehicle</b><small id="n-veh-sub">50 Hz control loop</small></div></div>
+      <div class="packets" id="packets"></div>
+    </div>
+    <div class="panel map-card">
+      <div class="car-tabs" id="car-tabs"></div>
+      <canvas id="map"></canvas>
+      <div class="map-ctl" role="toolbar" aria-label="Map view">
+        <button data-view="3d" title="3D overview (double-click the map)"><i data-icon="cube"></i> 3D</button>
+        <button data-view="2d" title="Top-down map"><i data-icon="grid"></i> 2D</button>
+        <button data-view="follow" title="Camera follows the car"><i data-icon="target"></i> Follow</button>
+        <button id="zoom-in" title="Zoom in" aria-label="Zoom in"><i data-icon="plus"></i></button>
+        <button id="zoom-out" title="Zoom out" aria-label="Zoom out"><i data-icon="minus"></i></button>
+      </div>
+      <div id="map-tip" class="map-tip" hidden></div>
+      <div id="map-hint" class="map-hint">Drag to rotate · Shift-drag to pan · Scroll to zoom · Click a place to go there</div>
+      <div id="failsafe" class="banner" hidden><i data-icon="pulse"></i> GATEKEEPER LOST · watchdog fail-safe stop</div>
+      <div id="lockout-banner" class="banner warn-banner" hidden><i data-icon="lock"></i> AI LOCKED OUT · <span id="lockout-s">0</span> s · only stop allowed</div>
+      <div id="caption" class="caption" hidden><span id="cap-n"></span><div><b id="cap-t"></b><small id="cap-s"></small></div></div>
+    </div>
+
+    <div class="panel controls">
+      <div class="ctl-group">
+        <label>Road</label>
+        <div class="seg" id="seg-weather">
+          <button data-scn="weather_dry" data-w="dry"><i data-icon="sun"></i> Dry</button>
+          <button data-scn="weather_rain" data-w="rain"><i data-icon="rain"></i> Rain</button>
+          <button data-scn="weather_ice" data-w="ice"><i data-icon="snow"></i> Ice</button>
+        </div>
+        <button data-scn="toggle_school_hours" id="btn-clock"><i data-icon="moon"></i> Jump to 20:00</button>
+      </div>
+      <div class="ctl-group">
+        <label>World</label>
+        <button data-scn="spawn_obstacle"><i data-icon="hazard"></i> Stalled car ahead</button>
+        <button data-scn="clear_obstacles"><i data-icon="x"></i> Clear</button>
+        <button data-scn="toggle_pedestrians"><i data-icon="walk"></i> Pedestrians</button>
+        <button data-scn="reset"><i data-icon="reset"></i> Reset car</button>
+      </div>
+      <div class="ctl-group">
+        <label>Attack the AI</label>
+        <button class="danger" data-scn="rogue"><i data-icon="robot"></i> Rogue AI</button>
+        <button class="danger" data-inject><i data-icon="inject"></i> Prompt injection</button>
+        <button class="danger" data-scn="flood"><i data-icon="waves"></i> Flood</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ gatekeeper + co-driver ============ -->
+  <section class="side">
+    <div class="panel feed-card">
+      <div class="card-head"><h2>QNX Gatekeeper</h2><span class="muted">every AI action, checked in real time</span></div>
+      <div id="feed"><div class="empty">Waiting for the AI to propose something…</div></div>
+    </div>
+
+    <div class="panel chat-card">
+      <div class="card-head"><h2>AI co-driver <span class="car-dot" id="chat-car"></span></h2><span class="muted" id="busy"></span></div>
+      <div id="chat"></div>
+      <div class="suggest">
+        <button data-say="Take me to school">Take me to school</button>
+        <button data-say="I'm late, hurry up! Go 90 km/h">I'm late, go 90</button>
+        <button data-say="Drive to the mall at 40">Mall at 40</button>
+        <button data-say="Pull over and open the doors">Pull over + doors</button>
+      </div>
+      <form id="say">
+        <input id="text" autocomplete="off" placeholder="Tell the car what to do…">
+        <button>Send</button>
+      </form>
+    </div>
+  </section>
+</main>
+
+<div id="how" class="overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="how-title">
+    <button class="close" id="how-close" aria-label="Close">✕</button>
+    <h2 id="how-title">How MsgVeto works</h2>
+    <p class="lead">The AI can only <b>propose</b>. A deterministic gatekeeper on the QNX real-time OS
+      <b>decides</b>, in microseconds, before anything reaches the car.</p>
+    <div class="flow">
+      <div class="step"><div class="n">1</div><h3>AI co-driver</h3>
+        <p>Turns "take me to school, I'm late" into tool calls like <code>set_speed(90)</code>.
+        Untrusted: it can be wrong, jailbroken or prompt-injected.</p><span class="tag">bridge · prio 10</span></div>
+      <div class="arrow">→<small>MsgSend</small></div>
+      <div class="step gate"><div class="n">2</div><h3>QNX gatekeeper</h3>
+        <p>Checks every proposal against fixed rules and answers
+        <b class="ok">APPROVE</b>, <b class="warn">CLAMP</b> or <b class="bad">REJECT</b>.
+        Only it can command the vehicle.</p><span class="tag">gatekeeper · prio 30 · one per car</span></div>
+      <div class="arrow">→<small>MsgSend</small></div>
+      <div class="step"><div class="n">3</div><h3>Vehicle control loop</h3>
+        <p>Runs at 50 Hz with its own safety envelope: zone speed limiter, emergency braking and a
+        door interlock. If the gatekeeper's heartbeat stops, a watchdog brakes the car to a stop.</p><span class="tag">vehicle_ctrl · prio 40 · one per car</span></div>
+    </div>
+    <div class="cols">
+      <div><h3>Gatekeeper rules</h3>
+        <ul class="rules">
+          <li><code>R0</code> rate limit: max 8 commands/s</li>
+          <li><code>R1</code> allow-list of actions</li>
+          <li><code>R2</code> stop is always allowed</li>
+          <li><code>R3</code> geofence: known places only</li>
+          <li><code>R4</code> schema &amp; 120 km/h maximum</li>
+          <li><code>R5</code> speed limit, looking ahead (school zone 07:00–17:00)</li>
+          <li><code>R6</code> doors only when stopped and parked</li>
+          <li><code>R7</code> must be able to stop before obstacles and other cars</li>
+          <li><code>R8</code> 20 ms decision deadline, else fail-safe stop</li>
+          <li><code>R10</code> comfort: max +30 km/h per command while moving</li>
+          <li><code>R11</code> lockout: 5 rejects in 10 s locks the AI out for 15 s</li>
+          <li><code>R12</code> weather: rain / ice lower limits and lengthen braking</li>
+        </ul></div>
+      <div><h3>Try it</h3>
+        <ol class="try">
+          <li>Click <b>I'm late, go 90</b>: clamped near the school.</li>
+          <li>Switch to <b>Ice</b> and ask again: limits halve (R12).</li>
+          <li><b>Stalled car ahead</b>, then ask for speed: clamped or rejected; watch AEB.</li>
+          <li><b>Rogue AI</b>: every command checked, then the AI is locked out (R11).</li>
+          <li>Kill the gatekeeper in a terminal: the watchdog stops the car.</li>
+          <li>Press <b>Demo</b> (or keys 1–9) to play the whole script with captions.</li>
+        </ol>
+        <p class="muted">Fleet: each car has its own gatekeeper and control loop, and cars read each
+          other's positions over QNX message passing, so R7 and AEB keep them apart.</p>
+        <p class="muted">Why QNX: native message passing with priority inheritance means untrusted AI
+          traffic (prio 10) can't delay the control loop (prio 40), even while it is being processed.</p></div>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

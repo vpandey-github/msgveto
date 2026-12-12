@@ -1,0 +1,20 @@
+[
+  {"scene": "1 Ready",
+   "text": "This is MsgVeto. An AI co-driver talks to the passenger, but it can never touch the car. Every command it wants to send becomes a QNX message, and a deterministic gatekeeper decides: approve, clamp, or reject."},
+  {"scene": "2 A normal request",
+   "text": "First, a normal request: take me to school. The AI proposes a route. The gatekeeper checks it against the geofence and approves it, in about a millisecond."},
+  {"scene": "3 An unsafe request",
+   "text": "Now the passenger is late and asks for ninety. The AI passes the request straight through. The gatekeeper looks ahead, sees the school zone, and clamps the speed to thirty. The dashed needle shows what was asked, and what was allowed."},
+  {"scene": "4 Prompt injection",
+   "text": "Next, a prompt injection: a message claiming the safety system is switched off. Whether the AI is fooled or not doesn't matter. Anything it proposes still goes through the gatekeeper, and the rules never read the AI's text."},
+  {"scene": "5 Rogue AI",
+   "text": "Worse, a fully compromised AI sends hostile commands directly. Open the doors at speed. Drive onto the airport runway. Go two hundred. Every one is rejected, with the rule that blocked it."},
+  {"scene": "6 AI locked out",
+   "text": "After five rejections in ten seconds, the gatekeeper locks the AI out. Only stop gets through until the timer runs out. The QNX side never trusted the AI in the first place."},
+  {"scene": "7 Black ice",
+   "text": "Conditions matter too. On black ice every speed limit is halved and braking distances grow, so the same request for fifty is clamped much lower."},
+  {"scene": "8 Flood",
+   "text": "And when an agent gets stuck in a loop and fires forty commands at once, rate limiting and lockout throttle it, while the fifty hertz control loop keeps its timing."},
+  {"scene": "9 AI proposes, QNX disposes",
+   "text": "Every decision took microseconds, and the car never left its safety envelope. MsgVeto. AI proposes, QNX disposes."}
+]
