@@ -135,13 +135,19 @@ see **[docs/CODELAB.md](docs/CODELAB.md)**.
 
 ## Running on QNX 8.0
 
-Full guide: **[docs/QNX_SETUP.md](docs/QNX_SETUP.md)** (QEMU, so no hardware is needed). In short:
+Full guide: **[docs/QNX_SETUP.md](docs/QNX_SETUP.md)** (QEMU, so no hardware is needed).
+Needs a QNX 8.0 target with **Python 3** (check with `python3 --version`). The QEMU quick-start
+image logs in as `qnxuser` (password `qnxuser`), and setting real-time priorities needs `sudo`.
 
 ```sh
-scp -r qnx root@<qnx-ip>:/tmp/safeagent
-ssh root@<qnx-ip> 'cd /tmp/safeagent && python3 ipc_selftest.py && ./start_qnx.sh'   # expect "IPC backend: qnx-native"
-python3 host/server.py --qnx <qnx-ip>:7000                                           # on your laptop
+scp -r qnx qnxuser@<qnx-ip>:/tmp/msgveto
+ssh qnxuser@<qnx-ip> 'cd /tmp/msgveto && python3 ipc_selftest.py && sudo sh start_qnx.sh'   # expect "IPC backend: qnx-native"
+python3 host/server.py --qnx <qnx-ip>:7000                                                   # on your laptop
 ```
+
+With QEMU user-mode networking, forward a host port to guest port 7000
+(e.g. `hostfwd=tcp:127.0.0.1:7010-:7000`) and connect with `--qnx 127.0.0.1:7010`
+(macOS reserves 7000 for AirPlay).
 
 `qnx/stress.py [workers] [seconds]` loads the CPU to show that the control loop keeps its timing.
 
