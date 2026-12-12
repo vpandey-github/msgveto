@@ -1,7 +1,7 @@
 # Calling QNX message passing from Python with ctypes
 
-> **Draft.** Written from MsgVeto's `qnx/qnxipc.py`. Re-check every step on your QNX 8.0 target
-> (`python3 ipc_selftest.py` should print `IPC backend: qnx-native`) before publishing.
+> Based on MsgVeto's `qnx/qnxipc.py`. On your QNX 8.0 target, run `python3 ipc_selftest.py` first:
+> it should print `IPC backend: qnx-native`.
 
 **What you'll build:** a Python server and client that talk through QNX's native microkernel
 message passing (`MsgSend` / `MsgReceive` / `MsgReply`), with service discovery through

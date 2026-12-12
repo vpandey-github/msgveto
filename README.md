@@ -6,7 +6,7 @@
 
 **Category:** Automotive & Mobility · **Also entered for:** Best use of QNX-specific technologies
 
-**Demo video:** _add YouTube link here_
+**Demo video:** [youtu.be/me9FzQJXolE](https://youtu.be/me9FzQJXolE)
 
 ---
 

@@ -39,7 +39,7 @@ cd /tmp/safeagent
 python3 ipc_selftest.py
 ```
 Expected: `IPC backend: qnx-native` and `Native QNX message passing works.`
-If `name_attach` fails, run as root. If ctypes can't find libc, tell me the error and I'll adjust `qnxipc.py`.
+If `name_attach` fails, run as root. If ctypes can't find libc, please open an issue with the error message.
 
 ## 5. Start MsgVeto on QNX
 ```sh
