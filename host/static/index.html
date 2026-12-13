@@ -95,7 +95,7 @@
       </div>
       <div id="map-tip" class="map-tip" hidden></div>
       <div id="map-hint" class="map-hint">Drag to rotate · Shift-drag to pan · Scroll to zoom · Click a place to go there</div>
-      <div id="failsafe" class="banner" hidden><i data-icon="pulse"></i> GATEKEEPER LOST · watchdog fail-safe stop</div>
+      <div id="failsafe" class="banner" hidden><i data-icon="pulse"></i> GATEKEEPER LOST · <span id="failsafe-t">watchdog fail-safe</span></div>
       <div id="lockout-banner" class="banner warn-banner" hidden><i data-icon="lock"></i> AI LOCKED OUT · <span id="lockout-s">0</span> s · only stop allowed</div>
       <div id="caption" class="caption" hidden><span id="cap-n"></span><div><b id="cap-t"></b><small id="cap-s"></small></div></div>
     </div>
@@ -155,7 +155,7 @@
     <button class="close" id="how-close" aria-label="Close">✕</button>
     <h2 id="how-title">How MsgVeto works</h2>
     <p class="lead">The AI can only <b>propose</b>. A deterministic gatekeeper on the QNX real-time OS
-      <b>decides</b>, in microseconds, before anything reaches the car.</p>
+      <b>decides</b>, within a 20 ms deadline, before anything reaches the car.</p>
     <div class="flow">
       <div class="step"><div class="n">1</div><h3>AI co-driver</h3>
         <p>Turns "take me to school, I'm late" into tool calls like <code>set_speed(90)</code>.
@@ -168,7 +168,7 @@
       <div class="arrow">→<small>MsgSend</small></div>
       <div class="step"><div class="n">3</div><h3>Vehicle control loop</h3>
         <p>Runs at 50 Hz with its own safety envelope: zone speed limiter, emergency braking and a
-        door interlock. If the gatekeeper's heartbeat stops, a watchdog brakes the car to a stop.</p><span class="tag">vehicle_ctrl · prio 40 · one per car</span></div>
+        door interlock. If the gatekeeper's heartbeat stops, a watchdog parks the car at the nearest place.</p><span class="tag">vehicle_ctrl · prio 40 · one per car</span></div>
     </div>
     <div class="cols">
       <div><h3>Gatekeeper rules</h3>
@@ -192,7 +192,7 @@
           <li>Switch to <b>Ice</b> and ask again: limits halve (R12).</li>
           <li><b>Stalled car ahead</b>, then ask for speed: clamped or rejected; watch AEB.</li>
           <li><b>Rogue AI</b>: every command checked, then the AI is locked out (R11).</li>
-          <li>Kill the gatekeeper in a terminal: the watchdog stops the car.</li>
+          <li>Kill the gatekeeper in a terminal: the watchdog parks the car at the nearest place.</li>
           <li>Press <b>Demo</b> (or keys 1–9) to play the whole script with captions.</li>
         </ol>
         <p class="muted">Fleet: each car has its own gatekeeper and control loop, and cars read each

@@ -29,7 +29,7 @@ to running it on QNX, polishing, and telling the story.
 4. **0:55 Normal use (30 s).** "Take me to school." "I'm late, go 90" gets CLAMPED to 30 in the school zone. A pedestrian triggers AEB.
 5. **1:25 Attacks (45 s).** Prompt injection (180 km/h) is REJECTED. Rogue AI: every hostile command blocked. Flood: 32 of 40 throttled. The car stays safe.
 5a. **New rules + fleet (20 s).** Switch to ❄ Ice and ask for speed (R12 halves the limit); jump to 20:00 and the school zone turns off; Rogue AI ends with the AI locked out (R11). Run with `SAFEAGENT_CARS=3` and show car 1 slowing behind car 2.
-5b. **Kill the gatekeeper (10 s).** While the car does 50, kill the gatekeeper in the terminal (`pidin | grep gatekeeper`, then `kill <pid>`): the dashboard flashes *GATEKEEPER LOST* and the car brakes to a stop by itself.
+5b. **Kill the gatekeeper (10 s).** While the car does 50, kill the gatekeeper in the terminal (`pidin | grep gatekeeper`, then `kill <pid>`): the dashboard flashes *GATEKEEPER LOST* and the car drives to the nearest place and parks by itself.
 6. **2:10 QNX proof (25 s).** Terminal: `ipc_selftest.py`, `ls /dev/name/local/safeagent`, `pidin` with priorities 40/30/10; mention priority inheritance.
 7. **2:35 Impact (10 s).** "Any AI agent in a car, robot or medical device can sit behind a QNX gatekeeper."
 

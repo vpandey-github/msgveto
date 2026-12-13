@@ -14,9 +14,14 @@ below), and the page's own demo steps (playStep) are run one by one. Each scene 
 long as its narration, and each clip is placed at the moment its scene started, so audio and video
 stay in sync however fast the LLM answers. Needs Google Chrome and ffmpeg.
 
-Options: --url, --size 1920x1080, --narration-only, --out PATH
+Recording on QNX: pass --qnx-ssh "ssh -p 2222 -i KEY root@127.0.0.1" (MsgVeto in /data/msgveto/qnx, or
+set --qnx-dir). This adds the two narration lines marked "qnx": a terminal scene that runs real commands on
+the target and shows their live output, and a scene that kills the gatekeeper while the car is moving and
+follows the car until it has parked itself.
+
+Options: --url, --size 1920x1080, --narration-only, --out PATH, --qnx-ssh CMD, --qnx-dir PATH
 """
-import argparse, base64, hashlib, json, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, base64, hashlib, json, os, shlex, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 import urllib.parse, urllib.request
 from pathlib import Path
 
@@ -39,16 +44,18 @@ def tts_say(text, out):
     aiff.unlink()
 
 
-def narration():
+def narration(with_qnx):
     lines = json.loads((ROOT / "tools" / "narration.json").read_text())
     d = OUT / "narration"; d.mkdir(parents=True, exist_ok=True)
     clips = []
     for i, ln in enumerate(lines):
+        if "qnx" in ln and not with_qnx:
+            continue
         out = d / f"{i + 1:02d}_{hashlib.sha1(ln['text'].encode()).hexdigest()[:12]}.mp3"
         if not out.exists():
             print(f"[voice] say: scene {ln['scene']}")
             tts_say(ln["text"], out)
-        clips.append((out, duration(out)))
+        clips.append((out, duration(out), ln.get("qnx")))
     print(f"[voice] {len(clips)} clips, {sum(c[1] for c in clips):.1f} s of speech")
     return clips
 
@@ -142,8 +149,68 @@ def open_chrome(url, w, h, prof):
     p.kill(); sys.exit("Chrome did not start (is Google Chrome installed?)")
 
 
+# ---------------------------------------------------------------- scenes on the QNX target (--qnx-ssh)
+TERM_JS = """(() => { let t = document.getElementById('rec-term'); if (t) t.remove();
+  t = document.createElement('pre'); t.id = 'rec-term';
+  t.style.cssText = 'position:fixed;left:8%;right:8%;top:9%;bottom:9%;z-index:9999;margin:0;padding:28px 34px;overflow:hidden;' +
+    'background:#0b1020;color:#d7e3ff;font:19px/1.4 Menlo,monospace;border-radius:16px;box-shadow:0 30px 90px rgba(0,0,0,.55);white-space:pre-wrap';
+  document.body.appendChild(t); return true; })()"""
+
+
+class Qnx:
+    """Runs commands on the target over ssh; the terminal scene shows exactly what they print."""
+    def __init__(self, ssh, path):
+        self.ssh, self.path = shlex.split(ssh), path
+
+    def run(self, cmd):
+        r = subprocess.run(self.ssh + [f"cd {self.path} && {cmd}"], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode:
+            raise RuntimeError(f"on target: {cmd}: {r.stderr.strip()[:200]}")
+        return r.stdout.rstrip()
+
+    def terminal(self, cdp):
+        cdp.js(TERM_JS)
+        add = lambda txt: cdp.js(f"document.getElementById('rec-term').textContent += {json.dumps(txt)}; true")
+        for cmd in ("uname -a", "python3 ipc_selftest.py", "ls /dev/name/local/safeagent",
+                    "pidin -p python3 ar", "pidin -p python3"):
+            add("# ")
+            for c in cmd:
+                add(c); time.sleep(0.025)
+            add("\n" + self.run(cmd) + "\n\n")
+            time.sleep(0.7)
+
+    def drive(self, cdp):
+        """Behind the terminal: start a fresh car towards 40 km/h for the kill scene."""
+        cdp.js("(async () => { await scn('weather_dry'); await scn('reset'); await sleep(300); say('Go 40 km/h'); await idle(); })()")
+
+    def kill(self, cdp):
+        for _ in range(60):                                     # moving, and not too far from the next place
+            if cdp.js("sel().v_kmh > 25 && sel().s > 85"):
+                break
+            time.sleep(0.25)
+        else:
+            raise RuntimeError("the car never got moving for the kill scene")
+        g = cdp.js("sel().gate")                                # the restarted gatekeeper starts from zero
+        print(f"[check] before the kill: {g['deadline_miss']} missed deadlines, slowest decision "
+              f"{g['lat_max_us'] / 1000:.1f} ms, {self.trips() - self.trips0} false watchdog stops", flush=True)
+        self.run("kill $(pidin -p python3 ar | grep gatekeeper | awk '{print $1}')")
+        print("[rec] gatekeeper killed", flush=True)
+
+    def trips(self):
+        """Watchdog stops so far (the log is per start of the vehicle process)."""
+        return int(self.run("grep -c WATCHDOG: /tmp/safeagent/vehicle1.log || true") or 0)
+
+    def restart_gate(self):
+        self.run("(on -p 30 python3 gatekeeper.py --car 1 > /tmp/safeagent/gate1.log 2>&1 &)")
+
+
+QNX_CAPTIONS = {"terminal": ("Running on QNX 8.0", "Live output from the QNX target over SSH"),
+                "kill": ("Gatekeeper killed", "No heartbeat: the vehicle's own watchdog parks the car at the nearest place")}
+
+
 # ---------------------------------------------------------------- record + assemble
-def record(url, size, clips, out):
+def record(url, size, clips, out, qnx=None):
     w, h = map(int, size.split("x"))
     work = Path(tempfile.mkdtemp(prefix="msgveto_rec_"))
     frames, fdir = [], work / "frames"; fdir.mkdir()
@@ -155,8 +222,12 @@ def record(url, size, clips, out):
             time.sleep(0.2)
         else:
             sys.exit("Dashboard never received vehicle state: is ./run_local.sh running?")
-        if cdp.js("DEMO.length") != len(clips):
-            sys.exit(f"tools/narration.json has {len(clips)} lines but the page has {cdp.js('DEMO.length')} demo scenes")
+        n_demo = sum(1 for c in clips if not c[2])
+        if cdp.js("DEMO.length") != n_demo:
+            sys.exit(f"tools/narration.json has {n_demo} demo lines but the page has {cdp.js('DEMO.length')} demo scenes")
+        # number the captions over all scenes, including the two recorded on the QNX target
+        cdp.js("window.capN = (n, t, s) => { caption(0); $('cap-n').textContent = n; if (t) { $('cap-t').textContent = t; "
+               "$('cap-s').textContent = s; } }; true")
         # off camera: get to the starting state, then clear old feed/chat replayed by the server
         cdp.js("(async () => { await DEMO[0].run(); await sleep(1500); })()")
         cdp.js("document.getElementById('feed').innerHTML = ''; document.getElementById('chat').innerHTML = '';"
@@ -168,7 +239,7 @@ def record(url, size, clips, out):
             cdp.send("Page.screencastFrameAck", {"sessionId": p["sessionId"]}, wait=False)
         cdp.handlers["Page.screencastFrame"] = on_frame
         cdp.send("Page.enable")
-        cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 90, "maxWidth": w, "maxHeight": h, "everyNthFrame": 1})
+        cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 90, "maxWidth": w, "maxHeight": h, "everyNthFrame": 2})
         rec = {"on": True}
 
         def watchdog():                      # headless Chrome sometimes stops streaming: restart it
@@ -178,18 +249,48 @@ def record(url, size, clips, out):
                     print("[rec] screencast stalled, restarting it", flush=True)
                     cdp.send("Page.stopScreencast", wait=False)
                     cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 90, "maxWidth": w,
-                                                      "maxHeight": h, "everyNthFrame": 1}, wait=False)
+                                                      "maxHeight": h, "everyNthFrame": 2}, wait=False)
                     frames.append(frames[-1] + 1.0)              # placeholder: hold the last frame
                     (fdir / f"{len(frames):06d}.jpg").write_bytes((fdir / f"{len(frames) - 1:06d}.jpg").read_bytes())
         threading.Thread(target=watchdog, daemon=True).start()
         time.sleep(1.2)                                              # a moment of the calm dashboard first
-        starts = []
-        for i, (clip, dur) in enumerate(clips):
+        starts, step = [], 0
+        if qnx:
+            qnx.trips0 = qnx.trips()
+        cdp.js("document.getElementById('chip-llm').style.visibility = 'hidden'; true")   # no third-party names
+        cdp.js("window.recPeak = 0; setInterval(() => { recPeak = Math.max(recPeak, sel().loop.jitter_p99_us); }, 200); true")
+        peaks = []                                                   # worst loop jitter shown in each scene, ms
+        for i, (clip, dur, kind) in enumerate(clips):
             t = time.time(); starts.append(t)
             print(f"[rec] scene {i + 1}/{len(clips)}  (narration {dur:.1f} s, {len(frames)} frames so far)", flush=True)
-            cdp.js(f"(async () => {{ const r = ++demoRun; return await playStep({i}, r); }})()", timeout=240)
+            num = f"{i + 1}/{len(clips)}"
+            if kind:
+                title, sub = QNX_CAPTIONS[kind]
+                cdp.js(f"capN({json.dumps(num)}, {json.dumps(title)}, {json.dumps(sub)}); true")
+                if kind == "terminal":
+                    qnx.terminal(cdp)
+                    qnx.drive(cdp)
+                else:
+                    time.sleep(3.0)                              # in step with "we kill it while the car is moving"
+                    qnx.kill(cdp)
+            else:
+                cdp.js(f"(async () => {{ const r = ++demoRun; const p = playStep({step}, r); "
+                       f"$('cap-n').textContent = {json.dumps(num)}; return await p; }})()", timeout=240)
+                step += 1
             time.sleep(max(0.0, t + dur + 0.9 - time.time()))
+            if kind == "terminal":
+                cdp.js("document.getElementById('rec-term').remove(); true")
+            elif kind == "kill":
+                cdp.js("until(() => sel().parked, 45000)")
+                print("[check] after the kill:", cdp.js("`parked=${sel().parked} at s=${sel().s.toFixed(1)} m, failsafe=${sel().failsafe}`"), flush=True)
+                time.sleep(2.5)                                  # let it pull into the bay
+                qnx.restart_gate()
+            peaks.append(round(cdp.js("(() => { const p = recPeak; recPeak = 0; return p; })()") / 1000, 1))
+        print(f"[check] peak p99 jitter per scene (ms): {peaks}, worst {max(peaks)}", flush=True)
+        print("[check] scene starts (s):", [round(x - starts[0] + 1.2, 1) for x in starts], flush=True)
         time.sleep(1.5)
+        st = cdp.js("(() => { const s = sel(); return {os: s.proc.os, ipc: s.proc.ipc, gate: s.gate, jitter: s.loop}; })()")
+        print("[rec] final state:", json.dumps(st))
         cdp.js("stopDemo(); true")
         time.sleep(0.8)
         rec["on"] = False
@@ -210,7 +311,7 @@ def record(url, size, clips, out):
     print(f"[video] {len(frames)} frames over {frames[-1] - t0:.1f} s, encoding...")
 
     cmd = ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst)]
-    for c, _ in clips:
+    for c, *_ in clips:
         cmd += ["-i", str(c)]
     fil = ";".join(f"[{i + 1}:a]adelay={int((s - t0) * 1000) + 250}:all=1[a{i}]" for i, s in enumerate(starts))
     fil += ";" + "".join(f"[a{i}]" for i in range(len(clips))) + f"amix=inputs={len(clips)}:normalize=0:dropout_transition=0[a]"
@@ -228,16 +329,18 @@ def main():
     ap.add_argument("--size", default="1920x1080")
     ap.add_argument("--out", default=str(OUT / "msgveto_demo.mp4"))
     ap.add_argument("--narration-only", action="store_true")
+    ap.add_argument("--qnx-ssh", help="ssh command for the QNX target; adds the terminal and gatekeeper-kill scenes")
+    ap.add_argument("--qnx-dir", default="/data/msgveto/qnx", help="MsgVeto directory on the target")
     a = ap.parse_args()
     for tool in ("ffmpeg", "ffprobe"):
         if not shutil.which(tool):
             sys.exit(f"{tool} not found (brew install ffmpeg)")
-    clips = narration()
+    clips = narration(bool(a.qnx_ssh))
     if a.narration_only:
         return
     if not Path(CHROME).exists():
         sys.exit("Google Chrome not found at " + CHROME)
-    record(a.url, a.size, clips, Path(a.out))
+    record(a.url, a.size, clips, Path(a.out), Qnx(a.qnx_ssh, a.qnx_dir) if a.qnx_ssh else None)
 
 
 if __name__ == "__main__":

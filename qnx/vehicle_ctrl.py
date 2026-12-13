@@ -9,7 +9,8 @@ a second, independent safety layer every control cycle (runtime envelope):
     * automatic emergency braking (AEB)
     * door interlock (never move with the doors open)
     * gatekeeper watchdog: the gatekeeper sends a heartbeat every cycle; if it
-      stops for WATCHDOG_MS the vehicle brakes to a stop on its own (fail-safe)
+      stops for WATCHDOG_MS the vehicle goes fail-safe on its own: it slows down, drives
+      to the nearest parking place ahead and parks, with the layers above still active
 
 Fleet: run one process per car with --car N (or SAFEAGENT_CAR). Each vehicle
 also asks the other cars for their position over message passing (a separate
@@ -33,6 +34,7 @@ import world
 
 PERIOD = 0.02  # 50 Hz
 WATCHDOG_S = int(os.environ.get("SAFEAGENT_WATCHDOG_MS", "200")) / 1000.0   # 10 missed cycles
+PULLOVER_KMH = 25.0        # fail-safe speed while driving to the nearest parking place
 ARRIVE_OVERSHOOT_M = 5.0   # stopping this far past a destination still counts as arriving
 CAR = 1
 SERVICE = qnxipc.service("vehicle", CAR)
@@ -96,15 +98,29 @@ class Vehicle:
                 best = d
         return best
 
+    def pull_over(self):
+        """Fail-safe manoeuvre: head for the nearest place ahead that the car can still brake
+        for comfortably. A car that is standing still, or has its doors open, stays put."""
+        self.target_v, self.dest = 0.0, None
+        if self.v < 0.3 or self.doors_open:
+            return None
+        grip = world.weather_factors(self.weather)["brake"]
+        need = world.stopping_distance(self.v, 0.5 * world.BRAKE_COMFORT * grip) + 2.0
+        reach = {n: world.ahead(self.s, s) for n, s in world.PLACES.items()}
+        place = min((n for n in reach if reach[n] >= need), key=reach.get, default=None)
+        if place is not None:
+            self.dest, self.target_v = world.PLACES[place], world.ms(PULLOVER_KMH)
+        return place
+
     def step(self, dt, now):
         with self.lock:
             # Layer 2c: gatekeeper watchdog (armed after the first heartbeat)
             if self.last_hb is not None and now - self.last_hb > WATCHDOG_S and not self.failsafe:
                 self.failsafe = True
-                self.target_v, self.dest = 0.0, None
-                print(f"[vehicle] WATCHDOG: no gatekeeper heartbeat for "
-                      f"{(now - self.last_hb) * 1000:.0f} ms - fail-safe stop", flush=True)
-            desired = 0.0 if self.failsafe else self.target_v
+                place = self.pull_over()
+                print(f"[vehicle] WATCHDOG: no gatekeeper heartbeat for {(now - self.last_hb) * 1000:.0f} ms - "
+                      + (f"fail-safe: parking at {place}" if place else "fail-safe: staying stopped"), flush=True)
+            desired = self.target_v
             # door interlock: never move with the doors open
             if self.doors_open:
                 desired = 0.0
@@ -171,6 +187,8 @@ class Vehicle:
     def apply(self, cmd):
         with self.lock:
             a = cmd.get("action")
+            if self.failsafe and a != "stop":    # the gatekeeper isn't healthy: only stop is trusted
+                raise ValueError("vehicle is in fail-safe: only stop is accepted")
             if a == "stop":
                 self.target_v, self.dest = 0.0, None
             elif a == "set_speed":
@@ -193,7 +211,7 @@ class Vehicle:
     def heartbeat(self):
         with self.lock:
             self.last_hb = time.monotonic()
-            if self.failsafe:            # gate is back; stay stopped until it sends a command
+            if self.failsafe:            # gate is back; finish parking unless it sends a command
                 self.failsafe = False
                 print("[vehicle] gatekeeper heartbeat restored", flush=True)
 

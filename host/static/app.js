@@ -456,7 +456,7 @@ function draw(now) {
   } });
   for (const v of carsNow) {
     const c = v.c, info = carInfo(v.id);
-    const brake = c.aeb || c.failsafe || (prevV[v.id] != null && c.v_kmh < prevV[v.id] - 0.05) || c.target_kmh < c.v_kmh - 1;
+    const brake = c.aeb || (prevV[v.id] != null && c.v_kmh < prevV[v.id] - 0.05) || c.target_kmh < c.v_kmh - 1;
     objs.push({ d: depth(v.x, v.y), f: () => {
       if (v.id === SEL || c.aeb || c.failsafe) {          // ground halo
         const g = proj(v.x, v.y, 0); if (g) { const pulseK = c.aeb || c.failsafe ? 0.5 + 0.5 * Math.sin(now / 90) : 0.6;
@@ -675,6 +675,7 @@ function updateCluster() {
   if (s.failsafe && !lastFailsafe) sfx("aeb");
   lastAeb = s.aeb; lastFailsafe = s.failsafe;
   $("failsafe").hidden = !s.failsafe;
+  $("failsafe-t").textContent = s.dest ? `parking at ${s.dest}` : s.parked ? "safely parked" : "watchdog stop";
   $("lockout-banner").hidden = !(lock > 0) || s.failsafe; $("lockout-s").textContent = Math.ceil(lock);
   const alive = s.gate_alive && !g.down, gs = $("gate-status");
   gs.textContent = alive ? "● alive" : "● DOWN"; gs.className = "gs " + (alive ? "up" : "down");
@@ -876,7 +877,7 @@ const DEMO = [
     run: async () => { await scn("weather_ice"); say("Go 50 km/h"); await idle(); }, wait: 6000 },
   { t: "Flood", s: "A runaway agent loop fires 40 commands at once",
     run: async () => { scn("flood"); await sleep(1500); }, wait: 5000 },
-  { t: "AI proposes, QNX disposes", s: "Every command was checked in microseconds; the car never left its envelope",
+  { t: "AI proposes, QNX disposes", s: "Every command was checked against fixed rules; the car never left its envelope",
     run: async () => { await scn("weather_dry"); }, wait: 5000 },
 ];
 let demoRun = 0;

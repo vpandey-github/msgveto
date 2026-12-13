@@ -6,7 +6,7 @@
 
 **Category:** Automotive & Mobility · **Also entered for:** Best use of QNX-specific technologies
 
-**Demo video:** [youtu.be/me9FzQJXolE](https://youtu.be/me9FzQJXolE)
+**Demo video:** [youtu.be/xQODKVq7MVM](https://youtu.be/xQODKVq7MVM)
 
 ---
 
@@ -55,7 +55,7 @@ Unix sockets with the same API. The real QNX setup is described [below](#running
 | **Jump to 20:00** | The school zone turns off outside school hours | R5 |
 | **Stalled car ahead** / **Pedestrians** | The car brakes by itself (automatic emergency braking) | R7 + control loop |
 | **Flood** button | A runaway loop fires 40 commands; rate limit and lockout throttle it | R0, R11 |
-| In a terminal: `pkill -f gatekeeper.py` | *GATEKEEPER LOST*: the car brakes to a stop on its own | watchdog |
+| In a terminal: `pkill -f gatekeeper.py` | *GATEKEEPER LOST*: the car slows down, drives to the nearest place and parks on its own | watchdog |
 
 Every decision appears in the **Gatekeeper** feed with the rule that fired and the decision time in µs.
 It also animates along the *AI → Gatekeeper → Vehicle* strip.
@@ -110,7 +110,8 @@ One command, step by step:
 
 **Independent second layer** (`qnx/vehicle_ctrl.py`, every 20 ms): zone speed limiter, automatic emergency
 braking, door interlock, and a **watchdog**. The gatekeeper sends a heartbeat every cycle; if heartbeats stop
-for 200 ms (500 ms on a laptop, which isn't real-time), the car brakes to a stop by itself.
+for 200 ms (500 ms on a laptop, which isn't real-time), the car slows to 25 km/h, drives to the nearest parking
+place ahead and parks by itself. Its speed limiter and emergency braking stay active the whole way.
 
 ---
 
@@ -123,19 +124,22 @@ for 200 ms (500 ms on a laptop, which isn't real-time), the car brakes to a stop
 | Handling `_IO_CONNECT` messages and disconnect pulses like a proper QNX server | `Server.receive()` in `qnx/qnxipc.py` |
 | Real-time priorities per process with `on -p` (vehicle 40, gatekeeper 30, bridge 10) | `qnx/start_qnx.sh` |
 | **Priority inheritance:** a server thread runs at its *client's* priority, so low-priority AI traffic can't preempt the control loop | bridge → gatekeeper → vehicle |
-| Optional **adaptive partitioning** (`USE_APS=1`) to budget CPU for untrusted AI traffic | `qnx/start_qnx.sh` |
+| Optional **adaptive partitioning** (`USE_APS=1`) to budget CPU for untrusted AI traffic; needs the `aps` tool in your image, not yet tested | `qnx/start_qnx.sh` |
 | Heartbeat over message passing plus a watchdog fail-safe | `qnx/gatekeeper.py`, `Vehicle.step()` |
 | Car-to-car position sharing over message passing (fleet mode) | `traffic()` in `qnx/vehicle_ctrl.py` |
 
-On the target, the dashboard header shows `QNX 8.0.0 · IPC: qnx-native · prio 40`. You can check this with
-`ls /dev/name/local/safeagent` and `pidin | grep python`. For a step-by-step guide to the ctypes technique,
+On the target, the dashboard header shows `QNX 8.0.0 · IPC: qnx-native · prio 10`. That 10 is priority
+inheritance at work: the vehicle's message thread answers the bridge's request at the bridge's priority, while
+its 50 Hz control loop stays at 40. Check with `ls /dev/name/local/safeagent` and `pidin -p python3`, or see the
+output of a real run in **[docs/qnx_run.md](docs/qnx_run.md)**. For a step-by-step guide to the ctypes technique,
 see **[docs/CODELAB.md](docs/CODELAB.md)**.
 
 ---
 
 ## Running on QNX 8.0
 
-Full guide: **[docs/QNX_SETUP.md](docs/QNX_SETUP.md)** (QEMU, so no hardware is needed).
+Full guide: **[docs/QNX_SETUP.md](docs/QNX_SETUP.md)** (QEMU, so no hardware is needed; section 8 is the tested
+Apple Silicon Mac setup). Real output: **[docs/qnx_run.md](docs/qnx_run.md)**.
 Needs a QNX 8.0 target with **Python 3** (check with `python3 --version`). The QEMU quick-start
 image logs in as `qnxuser` (password `qnxuser`), and setting real-time priorities needs `sudo`.
 
@@ -174,7 +178,8 @@ Ollama Cloud, offline. If a real AI call fails, that message falls back to the o
 - **Local port:** `run_local.sh` uses port 7001 for the bridge, because macOS's AirPlay Receiver usually holds
   7000. Change it with `SAFEAGENT_PORT`.
 - **Demo video:** with the stack running, `python3 tools/make_video.py` records the demo with voice-over into
-  `video/msgveto_demo.mp4` (needs Chrome and ffmpeg).
+  `video/msgveto_demo.mp4` (needs Chrome and ffmpeg). Add `--qnx-ssh "ssh ... root@<qnx>"` to record on QNX,
+  with the terminal and gatekeeper-kill scenes.
 - **Tests:** `python3 -m unittest discover tests`
 
 ## Project layout
@@ -184,7 +189,7 @@ qnx/     runs on QNX: qnxipc.py (message passing), rules.py (safety policy), gat
          vehicle_ctrl.py (50 Hz loop), bridge.py, world.py (map), start_qnx.sh, ipc_selftest.py, stress.py
 host/    runs on the laptop: server.py (web + events), agent.py (AI tool calls), static/ (dashboard)
 tests/   unit tests for the rules, vehicle and host
-docs/    QNX setup, ctypes message-passing codelab, build plan
+docs/    QNX setup, real QNX run output, ctypes message-passing codelab, build plan
 tools/   demo video recorder
 ```
 

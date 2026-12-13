@@ -10,7 +10,7 @@ proposes it:
     4. MsgReply                  : verdict + decision latency (microseconds)
 
 A separate thread sends the vehicle a heartbeat every control cycle. If the
-gatekeeper dies or hangs, the vehicle's watchdog notices and stops the car.
+gatekeeper dies or hangs, the vehicle's watchdog notices and parks the car at the nearest place.
 
 If a decision ever takes longer than DEADLINE_US (default 20 ms, one control cycle) the gatekeeper fails safe
 (rejects and commands a stop).
@@ -94,7 +94,10 @@ def main():
 
             if verdict["command"] and (verdict["decision"] != "REJECT"
                                        or verdict["rule"] == "R8_DEADLINE"):
-                vehicle.send(json.dumps({"op": "apply", "command": verdict["command"]}).encode())
+                rep = json.loads(vehicle.send(json.dumps({"op": "apply", "command": verdict["command"]}).encode()))
+                if rep.get("error"):     # e.g. the vehicle is in fail-safe: don't claim it was applied
+                    verdict = {"decision": "REJECT", "rule": "R2_FAILSAFE",
+                               "reason": f"Not applied: {rep['error']}.", "command": None}
 
             lat_us = (time.perf_counter_ns() - t0) / 1000
             stats[verdict["decision"].lower()] += 1
